@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Check,
+  LogOut,
   MessageSquare,
   Moon,
   MoreHorizontal,
@@ -12,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { Conversation, ThemeMode } from '../types/chat';
+import type { AuthUser, Conversation, ThemeMode } from '../types/chat';
 import { ChatLogo } from './ChatLogo';
 
 interface SidebarProps {
@@ -20,6 +21,8 @@ interface SidebarProps {
   activeId: string | null;
   isOpen: boolean;
   theme: ThemeMode;
+  authUser?: AuthUser | null;
+  onLogout?: () => void;
   onToggleSidebar: () => void;
   onNewChat: () => void;
   onSelectConversation: (id: string) => void;
@@ -52,6 +55,8 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   activeId,
   isOpen,
   theme,
+  authUser,
+  onLogout,
   onToggleSidebar,
   onNewChat,
   onSelectConversation,
@@ -317,35 +322,45 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           </div>
 
           {/* Sidebar Footer */}
-          <div className="p-2.5 border-t border-black/[0.06] dark:border-white/[0.06] shrink-0">
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              className="w-full flex items-center justify-between px-2.5 py-2.5 rounded-lg text-sm text-[#0D0D0D] dark:text-[#ECECEC] hover:bg-[#ECECEC] dark:hover:bg-[#212121] transition-colors cursor-pointer"
-            >
-              <span className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
-                <span className="w-7 h-7 rounded-full bg-[#0D0D0D] dark:bg-white text-white dark:text-[#0D0D0D] text-xs font-semibold flex items-center justify-center">
-                  U
+          <div className="p-2.5 border-t border-black/[0.06] dark:border-white/[0.06] shrink-0 space-y-1">
+            <div className="flex items-center justify-between gap-1 px-2.5 py-2 rounded-lg">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-7 h-7 rounded-full bg-[#0D0D0D] dark:bg-white text-white dark:text-[#0D0D0D] text-xs font-semibold flex items-center justify-center shrink-0">
+                  {(authUser?.name || authUser?.email || 'U').slice(0, 1).toUpperCase()}
                 </span>
-                <span className="font-medium">Mon espace</span>
-              </span>
-              <span
-                className="flex items-center gap-1.5 text-xs text-[#676767] dark:text-[#9B9B9B] whitespace-nowrap shrink-0"
-                title={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
-              >
-                {theme === 'dark' ? (
-                  <>
-                    <Sun className="w-4 h-4" />
-                    <span>Clair</span>
-                  </>
-                ) : (
-                  <>
-                    <Moon className="w-4 h-4" />
-                    <span>Sombre</span>
-                  </>
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-[#0D0D0D] dark:text-[#ECECEC] truncate">
+                    {authUser?.name || 'Mon espace'}
+                  </div>
+                  {authUser?.email && (
+                    <div className="text-[11px] text-[#676767] dark:text-[#8E8E8E] truncate">
+                      {authUser.email}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={onToggleTheme}
+                  title={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-[#5D5D5D] dark:text-[#B4B4B4] hover:bg-[#ECECEC] dark:hover:bg-[#212121] hover:text-[#0D0D0D] dark:hover:text-white transition-colors cursor-pointer"
+                >
+                  {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                </button>
+                {onLogout && (
+                  <button
+                    type="button"
+                    onClick={onLogout}
+                    title="Se déconnecter"
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-[#5D5D5D] dark:text-[#B4B4B4] hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                  </button>
                 )}
-              </span>
-            </button>
+              </div>
+            </div>
           </div>
         </div>
       </aside>

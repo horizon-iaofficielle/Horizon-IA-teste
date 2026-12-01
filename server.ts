@@ -4,6 +4,17 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type, type Content, type Part } from '@google/genai';
+import {
+  getAuthStatusSnapshot,
+  getWorkWebhookKey,
+  isAuthorizedWebhookOrUser,
+  loginUser,
+  logoutRequest,
+  registerStandardUser,
+  requireAuth,
+  setupInitialAdmin,
+  type AuthenticatedRequest,
+} from './server/auth.ts';
 import { synthesizeWithVoiceSwarm } from './server/voiceSwarm.ts';
 import { runWorkAgentLoop, type WorkNotificationItem } from './server/workAgent.ts';
 import {
@@ -387,7 +398,55 @@ async function startServer() {
 
   const workWebhookInbox: WorkNotificationItem[] = [];
 
+  // Authentication Routes
+  app.get('/api/auth/status', (req, res) => {
+    res.json(getAuthStatusSnapshot(req));
+  });
+
+  app.post('/api/auth/setup', (req, res) => {
+    const body = (req.body || {}) as { name?: string; email?: string; password?: string };
+    const result = setupInitialAdmin(body);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(201).json({ ok: true, token: result.token, user: result.user });
+  });
+
+  app.post('/api/auth/register', (req, res) => {
+    const body = (req.body || {}) as { name?: string; email?: string; password?: string };
+    const result = registerStandardUser(body);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(201).json({ ok: true, token: result.token, user: result.user });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const body = (req.body || {}) as { email?: string; password?: string };
+    const result = loginUser(req, body);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true, token: result.token, user: result.user });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    logoutRequest(req);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json({ user: req.authUser });
+  });
+
   app.post('/api/work/notifications', (req, res) => {
+    if (!isAuthorizedWebhookOrUser(req)) {
+      res.status(401).json({ error: 'Clé webhook ou session invalide.' });
+      return;
+    }
     const body = (req.body || {}) as {
       source?: string;
       title?: string;
@@ -420,14 +479,18 @@ async function startServer() {
     res.status(201).json({ ok: true, notification: item });
   });
 
-  app.get('/api/work/notifications', (req, res) => {
+  app.get('/api/work/notifications/webhook-info', requireAuth, (_req, res) => {
+    res.json({ webhookKey: getWorkWebhookKey() });
+  });
+
+  app.get('/api/work/notifications', requireAuth, (req, res) => {
     const sinceRaw = Number(req.query.since || 0);
     const since = Number.isFinite(sinceRaw) ? sinceRaw : 0;
     const notifications = workWebhookInbox.filter((n) => (n.createdAt || 0) > since);
     res.json({ notifications, serverTime: Date.now() });
   });
 
-  app.get('/api/work/apps', (_req, res) => {
+  app.get('/api/work/apps', requireAuth, (_req, res) => {
     res.json({
       maxApps: MAX_WORK_APPS,
       installed: listInstalledWorkApps(),
@@ -441,7 +504,7 @@ async function startServer() {
     });
   });
 
-  app.get('/api/work/apps/:id/content', (req, res) => {
+  app.get('/api/work/apps/:id/content', requireAuth, (req, res) => {
     const found = readInstalledWorkAppContent(String(req.params.id || ''));
     if (!found) {
       res.status(404).json({ error: 'Application introuvable.' });
@@ -450,7 +513,7 @@ async function startServer() {
     res.json({ app: found.app, content: found.content });
   });
 
-  app.post('/api/work/apps/install', async (req, res) => {
+  app.post('/api/work/apps/install', requireAuth, async (req, res) => {
     const body = (req.body || {}) as {
       catalogId?: string;
       url?: string;
@@ -475,7 +538,7 @@ async function startServer() {
     });
   });
 
-  app.delete('/api/work/apps/:id', (req, res) => {
+  app.delete('/api/work/apps/:id', requireAuth, (req, res) => {
     const result = uninstallWorkApp(String(req.params.id || ''));
     if (!result.ok) {
       res.status(404).json({ error: 'Application introuvable.', installed: result.apps });
@@ -484,11 +547,11 @@ async function startServer() {
     res.json({ ok: true, installed: result.apps, maxApps: MAX_WORK_APPS });
   });
 
-  app.get('/api/work/connectors', (_req, res) => {
+  app.get('/api/work/connectors', requireAuth, (_req, res) => {
     res.json({ connectors: listWorkConnectors() });
   });
 
-  app.post('/api/work/connectors', (req, res) => {
+  app.post('/api/work/connectors', requireAuth, (req, res) => {
     const body = (req.body || {}) as {
       id?: string;
       provider?: WorkConnectorProvider;
@@ -526,7 +589,7 @@ async function startServer() {
     res.status(201).json({ ok: true, connector: result.connector, connectors: result.connectors });
   });
 
-  app.post('/api/work/connectors/:id/test', async (req, res) => {
+  app.post('/api/work/connectors/:id/test', requireAuth, async (req, res) => {
     const id = String(req.params.id || '');
     const list = listWorkConnectors();
     const target = list.find((c) => c.id === id);
@@ -560,7 +623,7 @@ async function startServer() {
     res.json({ ok: true, message: trigRes.message });
   });
 
-  app.delete('/api/work/connectors/:id', (req, res) => {
+  app.delete('/api/work/connectors/:id', requireAuth, (req, res) => {
     const result = deleteWorkConnector(String(req.params.id || ''));
     if (!result.ok) {
       res.status(404).json({ error: 'Connecteur introuvable.', connectors: result.connectors });
@@ -569,7 +632,7 @@ async function startServer() {
     res.json({ ok: true, connectors: result.connectors });
   });
 
-  app.post('/api/chat', async (req, res) => {
+  app.post('/api/chat', requireAuth, async (req, res) => {
     const body = req.body as ChatRequestBodyExtended;
     const messages = Array.isArray(body?.messages) ? body.messages : [];
 
@@ -784,7 +847,7 @@ async function startServer() {
   });
 
   // Background memory extraction (strictly separated between Horizon IA\ chat and Horizon Work)
-  app.post('/api/memory', async (req, res) => {
+  app.post('/api/memory', requireAuth, async (req, res) => {
     const body = req.body as MemoryRequestBody;
     const userMessage = (body?.userMessage || '').trim();
     const assistantMessage = (body?.assistantMessage || '').trim();
@@ -890,7 +953,7 @@ Règles :
   });
 
   // Multi-agent Voice Swarm (Gemini TTS -> Edge Neural Pool -> Google Mirrors)
-  app.post('/api/tts', async (req, res) => {
+  app.post('/api/tts', requireAuth, async (req, res) => {
     const body = req.body as TtsRequestBody;
     const rawText = (body?.text || '').trim();
 

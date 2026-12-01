@@ -131,6 +131,13 @@ export interface WorkCatalogApp {
   category: string;
 }
 
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  role: 'admin' | 'user';
+}
+
 export interface HorizonMemory {
   userName?: string;
   facts: string[];

@@ -43,3 +43,162 @@
 .dark ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.28);
 }
+
+/* Horizon Work — Computer launch animation */
+@keyframes workBackdropFade {
+  0% {
+    opacity: 0;
+  }
+  14% {
+    opacity: 1;
+  }
+  84% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes workComputerSequence {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.84);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  72% {
+    opacity: 1;
+    transform: translateY(0) scale(1.03);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-10px) scale(2.9);
+  }
+}
+
+@keyframes workScreenWake {
+  0% {
+    opacity: 0;
+    transform: scaleY(0.05) scaleX(0.42);
+  }
+  38% {
+    opacity: 1;
+    transform: scaleY(1) scaleX(1);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleY(1) scaleX(1);
+  }
+}
+
+@keyframes workScreenRowIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes workScreenScanBeam {
+  0% {
+    opacity: 0;
+    transform: translateX(-120%);
+  }
+  35% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(150%);
+  }
+}
+
+@keyframes workLabelFade {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  22% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  74% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes workWorkspaceSettle {
+  0% {
+    opacity: 0;
+    transform: scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-work-backdrop {
+  animation: workBackdropFade 2200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-work-computer {
+  animation: workComputerSequence 2200ms cubic-bezier(0.32, 0.72, 0, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-work-screen-wake {
+  animation: workScreenWake 700ms cubic-bezier(0.16, 1, 0.3, 1) 280ms both;
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+
+.animate-work-row-1 {
+  animation: workScreenRowIn 420ms cubic-bezier(0.16, 1, 0.3, 1) 620ms both;
+}
+
+.animate-work-row-2 {
+  animation: workScreenRowIn 420ms cubic-bezier(0.16, 1, 0.3, 1) 800ms both;
+}
+
+.animate-work-row-3 {
+  animation: workScreenRowIn 420ms cubic-bezier(0.16, 1, 0.3, 1) 980ms both;
+}
+
+.animate-work-scan {
+  animation: workScreenScanBeam 950ms cubic-bezier(0.25, 1, 0.5, 1) 500ms both;
+  will-change: transform, opacity;
+}
+
+.animate-work-label {
+  animation: workLabelFade 2100ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-work-workspace-enter {
+  animation: workWorkspaceSettle 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-work-backdrop,
+  .animate-work-computer,
+  .animate-work-screen-wake,
+  .animate-work-row-1,
+  .animate-work-row-2,
+  .animate-work-row-3,
+  .animate-work-scan,
+  .animate-work-label,
+  .animate-work-workspace-enter {
+    animation: none !important;
+  }
+}

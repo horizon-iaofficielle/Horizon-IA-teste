@@ -184,13 +184,13 @@ export const Composer: React.FC<ComposerProps> = React.memo(({
             onClick={onToggleWorkMode}
             aria-pressed={workMode}
             title="Mode Work"
-            className={`h-9 px-3 rounded-full border text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`group/work h-9 px-3 rounded-full border text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-all duration-150 active:scale-95 ${
               workMode
                 ? 'border-[#0285FF]/40 bg-[#E8F3FF] text-[#0285FF] dark:border-[#60A5FA]/40 dark:bg-[#1E3A5F]/50 dark:text-[#60A5FA]'
                 : 'border-black/[0.1] dark:border-white/[0.12] text-[#0D0D0D] dark:text-[#ECECEC] hover:bg-[#F4F4F4] dark:hover:bg-white/10'
             }`}
           >
-            <Monitor className="w-4 h-4 shrink-0" />
+            <Monitor className="w-4 h-4 shrink-0 transition-transform duration-200 group-hover/work:scale-110 group-active/work:scale-90" />
             <span>Work</span>
           </button>
         </div>

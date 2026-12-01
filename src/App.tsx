@@ -3,6 +3,8 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Loader2,
+  LogOut,
   Moon,
   PanelLeft,
   RotateCcw,
@@ -12,14 +14,17 @@ import {
   ThumbsUp,
   Volume2,
 } from 'lucide-react';
+import { AuthScreen } from './components/AuthScreen';
 import { ChatLogo } from './components/ChatLogo';
 import { Composer } from './components/Composer';
 import { MarkdownRenderer } from './components/MarkdownRenderer';
 import { Sidebar } from './components/Sidebar';
 import { VoiceMessagePlayer } from './components/VoiceMessagePlayer';
+import { WorkLaunchAnimation } from './components/WorkLaunchAnimation';
 import { WorkWorkspace } from './components/WorkWorkspace';
 import type {
   AttachedImage,
+  AuthUser,
   ChatMessage,
   Conversation,
   HorizonMemory,
@@ -212,10 +217,22 @@ export default function App() {
   const [composerResetSignal, setComposerResetSignal] = useState<number>(0);
   const [attachments, setAttachments] = useState<AttachedImage[]>([]);
   const [workMode, setWorkMode] = useState<boolean>(false);
+  const [workTransitioning, setWorkTransitioning] = useState<boolean>(false);
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
 
+  // Authentication state (Bearer token kept strictly in React memory)
+  const [authChecking, setAuthChecking] = useState<boolean>(true);
+  const [needsSetup, setNeedsSetup] = useState<boolean>(false);
+  const [adminConfiguredViaEnv, setAdminConfiguredViaEnv] = useState<boolean>(false);
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const authTokenRef = useRef<string | null>(null);
+  authTokenRef.current = authToken;
+
   const abortControllerRef = useRef<AbortController | null>(null);
+  const workSwitchTimerRef = useRef<number | null>(null);
+  const workDoneTimerRef = useRef<number | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const conversationsRef = useRef<Conversation[]>(conversations);
   conversationsRef.current = conversations;
@@ -230,6 +247,82 @@ export default function App() {
   const workNotificationsRef = useRef<WorkNotification[]>(workNotifications);
   workNotificationsRef.current = workNotifications;
   const lastWebhookPollRef = useRef<number>(0);
+
+  const refreshAuthStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/auth/status');
+      if (res.ok) {
+        const data = (await res.json()) as {
+          needsSetup?: boolean;
+          adminConfiguredViaEnv?: boolean;
+        };
+        setNeedsSetup(Boolean(data.needsSetup));
+        setAdminConfiguredViaEnv(Boolean(data.adminConfiguredViaEnv));
+      }
+    } catch {
+      // Ignore transient network errors
+    } finally {
+      setAuthChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAuthStatus();
+  }, [refreshAuthStatus]);
+
+  const handleAuthenticated = useCallback((token: string, user: AuthUser) => {
+    setAuthToken(token);
+    setAuthUser(user);
+    setNeedsSetup(false);
+  }, []);
+
+  const clearWorkTransitionTimers = useCallback(() => {
+    if (workSwitchTimerRef.current !== null) {
+      window.clearTimeout(workSwitchTimerRef.current);
+      workSwitchTimerRef.current = null;
+    }
+    if (workDoneTimerRef.current !== null) {
+      window.clearTimeout(workDoneTimerRef.current);
+      workDoneTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => clearWorkTransitionTimers();
+  }, [clearWorkTransitionTimers]);
+
+  const handleUnauthorized = useCallback(() => {
+    clearWorkTransitionTimers();
+    abortControllerRef.current?.abort();
+    setIsStreaming(false);
+    setWorkTransitioning(false);
+    setWorkMode(false);
+    setAuthToken(null);
+    setAuthUser(null);
+    void refreshAuthStatus();
+  }, [clearWorkTransitionTimers, refreshAuthStatus]);
+
+  const handleLogout = useCallback(async () => {
+    const token = authTokenRef.current;
+    clearWorkTransitionTimers();
+    abortControllerRef.current?.abort();
+    setIsStreaming(false);
+    setWorkTransitioning(false);
+    setWorkMode(false);
+    setAuthToken(null);
+    setAuthUser(null);
+    if (token) {
+      try {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch {
+        // Ignore network errors during logout
+      }
+    }
+    void refreshAuthStatus();
+  }, [clearWorkTransitionTimers, refreshAuthStatus]);
 
   // Sync theme with <html>
   useEffect(() => {
@@ -369,12 +462,39 @@ export default function App() {
   const handleToggleWorkMode = useCallback(() => {
     abortControllerRef.current?.abort();
     setIsStreaming(false);
-    setWorkMode((prev) => !prev);
-  }, []);
+    clearWorkTransitionTimers();
+
+    if (workMode) {
+      setWorkTransitioning(false);
+      setWorkMode(false);
+      return;
+    }
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReduced) {
+      setWorkMode(true);
+      return;
+    }
+
+    setWorkTransitioning(true);
+    workSwitchTimerRef.current = window.setTimeout(() => {
+      setWorkMode(true);
+    }, 1620);
+    workDoneTimerRef.current = window.setTimeout(() => {
+      setWorkTransitioning(false);
+      workSwitchTimerRef.current = null;
+      workDoneTimerRef.current = null;
+    }, 2200);
+  }, [clearWorkTransitionTimers, workMode]);
 
   const handleCloseWorkMode = useCallback(() => {
+    clearWorkTransitionTimers();
+    setWorkTransitioning(false);
     setWorkMode(false);
-  }, []);
+  }, [clearWorkTransitionTimers]);
 
   const handleDeleteWorkMission = useCallback((id: string) => {
     setWorkMissions((prev) => prev.filter((m) => m.id !== id));
@@ -540,6 +660,8 @@ export default function App() {
 
   const executeWorkAgentById = useCallback(
     async (agentId: string) => {
+      const token = authTokenRef.current;
+      if (!token) return;
       const agent = workAgentsRef.current.find((a) => a.id === agentId);
       if (!agent) return;
       setRunningAgentIds((prev) => (prev.includes(agentId) ? prev : [...prev, agentId]));
@@ -547,7 +669,10 @@ export default function App() {
       try {
         const res = await fetch('/api/chat', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
           body: JSON.stringify({
             workMode: true,
             workPolicy: 'auto_execute',
@@ -567,6 +692,10 @@ export default function App() {
             ],
           }),
         });
+        if (res.status === 401) {
+          handleUnauthorized();
+          return;
+        }
         if (!res.ok || !res.body) return;
 
         const reader = res.body.getReader();
@@ -662,14 +791,24 @@ export default function App() {
         setRunningAgentIds((prev) => prev.filter((id) => id !== agentId));
       }
     },
-    [handlePushWorkNotification, handleSaveWorkFiles, notificationPermission],
+    [handlePushWorkNotification, handleSaveWorkFiles, handleUnauthorized, notificationPermission],
   );
 
   // Poll incoming webhook notifications & run due scheduled Work agents
   useEffect(() => {
+    if (!authToken) return;
+
     const syncExternalNotifications = async () => {
+      const token = authTokenRef.current;
+      if (!token) return;
       try {
-        const res = await fetch(`/api/work/notifications?since=${lastWebhookPollRef.current}`);
+        const res = await fetch(`/api/work/notifications?since=${lastWebhookPollRef.current}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.status === 401) {
+          handleUnauthorized();
+          return;
+        }
         if (!res.ok) return;
         const data = (await res.json()) as {
           notifications?: WorkNotification[];
@@ -701,7 +840,7 @@ export default function App() {
     void syncExternalNotifications();
     const timer = window.setInterval(tick, 20_000);
     return () => window.clearInterval(timer);
-  }, [executeWorkAgentById, handlePushWorkNotification]);
+  }, [authToken, executeWorkAgentById, handlePushWorkNotification, handleUnauthorized]);
 
   const handleNewChat = useCallback(() => {
     abortControllerRef.current?.abort();
@@ -741,7 +880,8 @@ export default function App() {
 
   const generateVoiceForMessage = useCallback(
     async (convId: string, messageId: string, text: string, memSnapshot: HorizonMemory) => {
-      if (!text.trim()) return;
+      const token = authTokenRef.current;
+      if (!text.trim() || !token) return;
       setConversations((prev) =>
         prev.map((c) => {
           if (c.id !== convId) return c;
@@ -757,13 +897,20 @@ export default function App() {
       try {
         const res = await fetch('/api/tts', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
           body: JSON.stringify({
             text,
             preferredVoice: memSnapshot.preferredVoice,
             currentRole: memSnapshot.currentRole,
           }),
         });
+        if (res.status === 401) {
+          handleUnauthorized();
+          return;
+        }
         const data = (await res.json()) as {
           audioBase64?: string;
           mimeType?: string;
@@ -809,7 +956,7 @@ export default function App() {
         );
       }
     },
-    [],
+    [handleUnauthorized],
   );
 
   const updateCrossChatMemory = useCallback(
@@ -819,10 +966,15 @@ export default function App() {
       currentMem: HorizonMemory,
       mode: 'chat' | 'work' = 'chat',
     ) => {
+      const token = authTokenRef.current;
+      if (!token) return;
       try {
         const res = await fetch('/api/memory', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
           body: JSON.stringify({
             userMessage: userMsg,
             assistantMessage: assistantMsg,
@@ -830,6 +982,10 @@ export default function App() {
             mode,
           }),
         });
+        if (res.status === 401) {
+          handleUnauthorized();
+          return;
+        }
         if (!res.ok) return;
         const data = (await res.json()) as { memory?: Partial<HorizonMemory> };
         if (data?.memory) {
@@ -846,7 +1002,7 @@ export default function App() {
         // Silent background memory failure
       }
     },
-    [],
+    [handleUnauthorized],
   );
 
   const streamAssistantReply = async (
@@ -854,6 +1010,12 @@ export default function App() {
     historyForApi: ChatMessage[],
     assistantMsgId: string,
   ) => {
+    const token = authTokenRef.current;
+    if (!token) {
+      handleUnauthorized();
+      return;
+    }
+
     const controller = new AbortController();
     abortControllerRef.current = controller;
     setIsStreaming(true);
@@ -865,7 +1027,10 @@ export default function App() {
     try {
       const response = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         signal: controller.signal,
         body: JSON.stringify({
           memory: memorySnapshot,
@@ -882,6 +1047,11 @@ export default function App() {
             })),
         }),
       });
+
+      if (response.status === 401) {
+        handleUnauthorized();
+        return;
+      }
 
       if (!response.ok || !response.body) {
         let errMessage = 'Impossible de contacter le serveur.';
@@ -1167,45 +1337,69 @@ export default function App() {
     [updateCrossChatMemory, workMemory],
   );
 
-  if (workMode) {
+  if (authChecking) {
     return (
-      <WorkWorkspace
+      <div className="min-h-[100dvh] w-full flex items-center justify-center bg-white dark:bg-[#191919] text-[#0D0D0D] dark:text-[#ECECEC]">
+        <Loader2 className="w-6 h-6 animate-spin text-[#676767] dark:text-[#9B9B9B]" />
+      </div>
+    );
+  }
+
+  if (!authToken || !authUser) {
+    return (
+      <AuthScreen
         theme={theme}
-        memory={workMemory}
-        missions={workMissions}
-        activeMissionId={activeWorkMissionId}
-        workFiles={workFiles}
-        workAgents={workAgents}
-        runningAgentIds={runningAgentIds}
-        workNotifications={workNotifications}
-        notificationPermission={notificationPermission}
-        onCloseWorkMode={handleCloseWorkMode}
+        needsSetup={needsSetup}
+        adminConfiguredViaEnv={adminConfiguredViaEnv}
         onToggleTheme={handleToggleTheme}
-        onSelectMission={setActiveWorkMissionId}
-        onCreateOrUpdateMission={setWorkMissions}
-        onDeleteMission={handleDeleteWorkMission}
-        onSaveWorkFiles={handleSaveWorkFiles}
-        onDeleteWorkFile={handleDeleteWorkFile}
-        onSaveWorkAgent={handleSaveWorkAgent}
-        onUpdateWorkAgentStatus={handleUpdateWorkAgentStatus}
-        onDeleteWorkAgent={handleDeleteWorkAgent}
-        onRunWorkAgentNow={executeWorkAgentById}
-        onRequestNotificationPermission={handleRequestNotificationPermission}
-        onPushWorkNotification={handlePushWorkNotification}
-        onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
-        onDeleteWorkNotification={handleDeleteWorkNotification}
-        onUpdateMemory={handleWorkMemorySync}
+        onAuthenticated={handleAuthenticated}
       />
     );
   }
 
   return (
-    <div className="flex h-[100dvh] w-full overflow-hidden bg-white dark:bg-[#212121] text-[#0D0D0D] dark:text-[#ECECEC]">
-      <Sidebar
+    <>
+      {workMode ? (
+        <WorkWorkspace
+          theme={theme}
+          authToken={authToken}
+          authUser={authUser}
+          memory={workMemory}
+          missions={workMissions}
+          activeMissionId={activeWorkMissionId}
+          workFiles={workFiles}
+          workAgents={workAgents}
+          runningAgentIds={runningAgentIds}
+          workNotifications={workNotifications}
+          notificationPermission={notificationPermission}
+          onCloseWorkMode={handleCloseWorkMode}
+          onLogout={handleLogout}
+          onUnauthorized={handleUnauthorized}
+          onToggleTheme={handleToggleTheme}
+          onSelectMission={setActiveWorkMissionId}
+          onCreateOrUpdateMission={setWorkMissions}
+          onDeleteMission={handleDeleteWorkMission}
+          onSaveWorkFiles={handleSaveWorkFiles}
+          onDeleteWorkFile={handleDeleteWorkFile}
+          onSaveWorkAgent={handleSaveWorkAgent}
+          onUpdateWorkAgentStatus={handleUpdateWorkAgentStatus}
+          onDeleteWorkAgent={handleDeleteWorkAgent}
+          onRunWorkAgentNow={executeWorkAgentById}
+          onRequestNotificationPermission={handleRequestNotificationPermission}
+          onPushWorkNotification={handlePushWorkNotification}
+          onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+          onDeleteWorkNotification={handleDeleteWorkNotification}
+          onUpdateMemory={handleWorkMemorySync}
+        />
+      ) : (
+        <div className="flex h-[100dvh] w-full overflow-hidden bg-white dark:bg-[#212121] text-[#0D0D0D] dark:text-[#ECECEC]">
+          <Sidebar
         conversations={conversations}
         activeId={activeId}
         isOpen={sidebarOpen}
         theme={theme}
+        authUser={authUser}
+        onLogout={handleLogout}
         onToggleSidebar={handleToggleSidebar}
         onNewChat={handleNewChat}
         onSelectConversation={handleSelectConversation}
@@ -1265,6 +1459,14 @@ export default function App() {
               className="w-9 h-9 rounded-full flex items-center justify-center text-[#5D5D5D] dark:text-[#B4B4B4] hover:bg-[#F4F4F4] dark:hover:bg-[#2F2F2F] hover:text-[#0D0D0D] dark:hover:text-white transition-colors cursor-pointer"
             >
               {theme === 'dark' ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Se déconnecter"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-[#5D5D5D] dark:text-[#B4B4B4] hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-[18px] h-[18px]" />
             </button>
             {hasMessages && (
               <button
@@ -1513,5 +1715,8 @@ export default function App() {
         )}
       </main>
     </div>
+      )}
+      {workTransitioning && <WorkLaunchAnimation />}
+    </>
   );
 }

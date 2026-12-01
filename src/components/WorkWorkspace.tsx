@@ -12,6 +12,7 @@ import {
   FileText,
   FolderOpen,
   Loader2,
+  LogOut,
   Mail,
   Monitor,
   Moon,
@@ -33,6 +34,7 @@ import {
 } from 'lucide-react';
 import type {
   AttachedImage,
+  AuthUser,
   ChatMessage,
   HorizonMemory,
   ThemeMode,
@@ -53,6 +55,8 @@ import { VoiceMessagePlayer } from './VoiceMessagePlayer';
 
 interface WorkWorkspaceProps {
   theme: ThemeMode;
+  authToken: string;
+  authUser: AuthUser;
   memory: HorizonMemory;
   missions: WorkMission[];
   activeMissionId: string | null;
@@ -62,6 +66,8 @@ interface WorkWorkspaceProps {
   workNotifications: WorkNotification[];
   notificationPermission: string;
   onCloseWorkMode: () => void;
+  onLogout: () => void;
+  onUnauthorized: () => void;
   onToggleTheme: () => void;
   onSelectMission: (id: string | null) => void;
   onCreateOrUpdateMission: (updater: (prev: WorkMission[]) => WorkMission[]) => void;
@@ -415,6 +421,8 @@ const WorkComposer: React.FC<WorkComposerProps> = React.memo(({
 
 export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
   theme,
+  authToken,
+  authUser,
   memory,
   missions,
   activeMissionId,
@@ -424,6 +432,8 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
   workNotifications,
   notificationPermission,
   onCloseWorkMode,
+  onLogout,
+  onUnauthorized,
   onToggleTheme,
   onSelectMission,
   onCreateOrUpdateMission,
@@ -498,17 +508,34 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
     [workNotifications],
   );
 
+  const [webhookKey, setWebhookKey] = useState<string>('');
+
+  const authHeaders = useMemo(
+    () => ({
+      Authorization: `Bearer ${authToken}`,
+    }),
+    [authToken],
+  );
+
   const webhookUrl = useMemo(() => {
-    if (typeof window === 'undefined') return '/api/work/notifications';
-    return `${window.location.origin}/api/work/notifications`;
-  }, []);
+    const base =
+      typeof window === 'undefined'
+        ? '/api/work/notifications'
+        : `${window.location.origin}/api/work/notifications`;
+    return webhookKey ? `${base}?key=${encodeURIComponent(webhookKey)}` : base;
+  }, [webhookKey]);
 
   const refreshWorkEnvironment = useCallback(async () => {
     try {
-      const [appsRes, connRes] = await Promise.all([
-        fetch('/api/work/apps'),
-        fetch('/api/work/connectors'),
+      const [appsRes, connRes, keyRes] = await Promise.all([
+        fetch('/api/work/apps', { headers: authHeaders }),
+        fetch('/api/work/connectors', { headers: authHeaders }),
+        fetch('/api/work/notifications/webhook-info', { headers: authHeaders }),
       ]);
+      if (appsRes.status === 401 || connRes.status === 401 || keyRes.status === 401) {
+        onUnauthorized();
+        return;
+      }
       if (appsRes.ok) {
         const data = (await appsRes.json()) as {
           maxApps?: number;
@@ -523,10 +550,14 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
         const cData = (await connRes.json()) as { connectors?: WorkConnector[] };
         if (Array.isArray(cData.connectors)) setConnectors(cData.connectors);
       }
+      if (keyRes.ok) {
+        const kData = (await keyRes.json()) as { webhookKey?: string };
+        if (kData.webhookKey) setWebhookKey(kData.webhookKey);
+      }
     } catch {
       // Ignore transient fetch failure
     }
-  }, []);
+  }, [authHeaders, onUnauthorized]);
 
   useEffect(() => {
     void refreshWorkEnvironment();
@@ -538,9 +569,13 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
     try {
       const res = await fetch('/api/work/apps/install', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({ catalogId }),
       });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
       const data = (await res.json()) as {
         ok?: boolean;
         installed?: WorkEnvironmentApp[];
@@ -567,12 +602,16 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
     try {
       const res = await fetch('/api/work/apps/install', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           url: customAppUrl.trim(),
           name: customAppName.trim() || undefined,
         }),
       });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
       const data = (await res.json()) as {
         ok?: boolean;
         installed?: WorkEnvironmentApp[];
@@ -599,7 +638,12 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
     try {
       const res = await fetch(`/api/work/apps/${encodeURIComponent(appId)}`, {
         method: 'DELETE',
+        headers: authHeaders,
       });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
       const data = (await res.json()) as { installed?: WorkEnvironmentApp[] };
       if (Array.isArray(data.installed)) setInstalledApps(data.installed);
       if (openedApp?.app.id === appId) setOpenedApp(null);
@@ -613,7 +657,13 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
 
   const handleOpenInstalledApp = async (appId: string) => {
     try {
-      const res = await fetch(`/api/work/apps/${encodeURIComponent(appId)}/content`);
+      const res = await fetch(`/api/work/apps/${encodeURIComponent(appId)}/content`, {
+        headers: authHeaders,
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
       if (!res.ok) return;
       const data = (await res.json()) as { app: WorkEnvironmentApp; content: string };
       if (data.app && typeof data.content === 'string') {
@@ -631,7 +681,7 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
     try {
       const res = await fetch('/api/work/connectors', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           provider: connProvider,
           label: connLabel.trim() || connProvider,
@@ -640,6 +690,10 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
           icsUrl: connIcsUrl.trim() || undefined,
         }),
       });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
       const data = (await res.json()) as { connectors?: WorkConnector[]; error?: string };
       if (!res.ok) {
         setConnFeedback({ type: 'err', text: data.error || 'Configuration invalide.' });
@@ -663,7 +717,12 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
     try {
       const res = await fetch(`/api/work/connectors/${encodeURIComponent(id)}/test`, {
         method: 'POST',
+        headers: authHeaders,
       });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
       const data = (await res.json()) as { message?: string; error?: string };
       if (!res.ok) {
         setConnFeedback({ type: 'err', text: data.error || 'Test échoué.' });
@@ -683,7 +742,12 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
     try {
       const res = await fetch(`/api/work/connectors/${encodeURIComponent(id)}`, {
         method: 'DELETE',
+        headers: authHeaders,
       });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
       const data = (await res.json()) as { connectors?: WorkConnector[] };
       if (Array.isArray(data.connectors)) setConnectors(data.connectors);
     } finally {
@@ -766,12 +830,16 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
       try {
         const res = await fetch('/api/tts', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
           body: JSON.stringify({
             text: cleanedForVoice,
             preferredVoice: memory.preferredVoice,
           }),
         });
+        if (res.status === 401) {
+          onUnauthorized();
+          return;
+        }
         const data = (await res.json()) as {
           audioBase64?: string;
           mimeType?: string;
@@ -824,7 +892,7 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
         );
       }
     },
-    [memory.preferredVoice, onCreateOrUpdateMission],
+    [authHeaders, memory.preferredVoice, onCreateOrUpdateMission, onUnauthorized],
   );
 
   const streamWorkReply = async (
@@ -843,7 +911,7 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
     try {
       const response = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         signal: controller.signal,
         body: JSON.stringify({
           workMode: true,
@@ -876,6 +944,10 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
         }),
       });
 
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
       if (!response.ok || !response.body) {
         throw new Error('Impossible de joindre Horizon Work.');
       }
@@ -1159,7 +1231,7 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
   const hasMessages = Boolean(activeMission && activeMission.messages.length > 0);
 
   return (
-    <div className="flex flex-col h-[100dvh] w-full overflow-hidden bg-white dark:bg-[#191919] text-[#0D0D0D] dark:text-[#ECECEC]">
+    <div className="flex flex-col h-[100dvh] w-full overflow-hidden bg-white dark:bg-[#191919] text-[#0D0D0D] dark:text-[#ECECEC] animate-work-workspace-enter">
       {/* Top IDE-style Tab Bar (faithful to screenshot, strictly Horizon Work branded) */}
       <header className="h-11 px-2.5 bg-[#F3F3F3] dark:bg-[#141414] border-b border-black/[0.08] dark:border-white/[0.08] flex items-center justify-between shrink-0">
         <div className="flex items-center gap-1 min-w-0">
@@ -1308,6 +1380,15 @@ export const WorkWorkspace: React.FC<WorkWorkspaceProps> = ({
             className="w-8 h-8 rounded-md flex items-center justify-center text-[#5D5D5D] dark:text-[#B4B4B4] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#0D0D0D] dark:hover:text-white cursor-pointer"
           >
             {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={onLogout}
+            title={`Déconnexion (${authUser.name})`}
+            className="w-8 h-8 rounded-md flex items-center justify-center text-[#5D5D5D] dark:text-[#B4B4B4] hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
           </button>
         </div>
       </header>
